@@ -53,6 +53,57 @@
       "output": "JSON 1개: 시드·테마 팔레트·아레나·보스·모디파이어·spawn 배율·웨이브·음계·인용",
       "exit_codes": {"0": "정상", "2": "날짜 형식 오류"},
       "tags": ["game", "deterministic", "scheduled", "neon-core"]
+    },
+    {
+      "name": "watch_diff",
+      "path": "scripts/watch_diff.py",
+      "summary": "여러 URL(최대 10개)의 본문 변화를 지난 회차 baseline 과 비교하고, 바뀐 핵심 줄만 최대 N줄로 요약한다.",
+      "command": "python3 scripts/watch_diff.py https://example.com --baseline-file prev.json --max-diff-lines 20",
+      "args": [
+        "url ... (1~10개)",
+        "--baseline-json JSON | --baseline-file PATH ({url: {hash, text}} 또는 {url: hash})",
+        "--max-diff-lines N (1~100, 기본 20)",
+        "--timeout SEC (기본 6)",
+        "--include-text (다음 baseline 용 텍스트 출력)",
+        "--text-chars N (100~20000, 기본 6000)",
+        "--compact"
+      ],
+      "output": "JSON 1개: results[](url·final_url·status·ok·response_time_ms·title·hash·text_chars·text_lines·changed·diff{available·added_lines·removed_lines·truncated·lines}·error), summary(ok_count·error_count·http_error_count·changed_count·unchanged_count·not_in_baseline_count·diff_available_count), elapsed_ms",
+      "exit_codes": {"0": "보고서 생성(개별 URL 실패는 error 필드)", "2": "사용법 오류(URL 없음·10개 초과·잘못된 URL·baseline JSON 오류)"},
+      "tags": ["change-detection", "diff", "baseline", "website"]
+    },
+    {
+      "name": "gh_pulse",
+      "path": "scripts/gh_pulse.py",
+      "summary": "GitHub 공개 레포·CI·릴리스 스캐너: owner 또는 owner/repo 의 최근 커밋·Actions·릴리스/태그·오픈 이슈·별 수를 토큰 없이 모은다.",
+      "command": "python3 scripts/gh_pulse.py buriburiyj/strawberry-runner buriburiyj/buriburiyj.github.io --limit 5",
+      "args": [
+        "owner 또는 owner/repo (여러 개)",
+        "--limit N (owner 당 레포 수 1~10, 기본 5)",
+        "--commits N (레포 당 커밋 1~10, 기본 3)",
+        "--runs N (레포 당 Actions 실행 1~10, 기본 2)",
+        "--timeout SEC (기본 5)",
+        "--max-seconds SEC (전체 예산, 기본 25)",
+        "--compact"
+      ],
+      "output": "JSON 1개: requested[]·repos[](full_name·url·description·stars·forks·open_issues·language·pushed_at·commits[sha·message·date]·actions{available·runs[]}·release{latest|tag}·errors[]), summary·rate_limit(limit·remaining·reset_at)·http_requests",
+      "exit_codes": {"0": "보고서 생성(404·rate limit 은 repos[].errors 로 남는다)", "2": "사용법 오류(대상 없음·잘못된 owner/repo·범위 오류)"},
+      "tags": ["github", "ci", "release", "public-api", "no-token"]
+    },
+    {
+      "name": "free_ai_probe",
+      "path": "scripts/free_ai_probe.py",
+      "summary": "무료 AI·개발 서비스 생존 프로버: 공개 상태/API 엔드포인트를 병렬로 찔러 상태·응답시간·OpenRouter :free 모델 수를 낸다.",
+      "command": "python3 scripts/free_ai_probe.py --extra https://status.example.com",
+      "args": [
+        "--extra URL ... (기본 목록에 추가, 여러 번 가능)",
+        "--no-defaults (기본 목록 없이 --extra 만)",
+        "--timeout SEC (기본 6)",
+        "--compact"
+      ],
+      "output": "JSON 1개: results[](name·url·kind·status·ok·response_time_ms·title·models{total·free·free_ids}·note·error), free_models_total, summary(ok_count·error_count·http_error_count·auth_required_count·model_catalogs)",
+      "exit_codes": {"0": "보고서 생성(개별 대상 실패는 results[].error)", "2": "사용법 오류(대상 없음·잘못된 URL·20개 초과)"},
+      "tags": ["free", "ai", "health", "probe", "status"]
     }
   ],
   "not_listed": [
@@ -85,6 +136,13 @@
   },
   "tests": {
     "command": "python3 tests/test_tools.py",
-    "covers": ["site_inspect.py (모의 HTTP 서버로 실제 CLI 실행)", "watch_urls.py (병렬·해시·오류·baseline·15개 상한)", "tools.json (스키마·경로·scripts/ 전체 색인 여부)"]
+    "covers": [
+      "site_inspect.py (모의 HTTP 서버로 실제 CLI 실행)",
+      "watch_urls.py (병렬·해시·오류·baseline·15개 상한)",
+      "watch_diff.py (본문 정규화·해시·해시/텍스트 baseline·max-diff-lines·디프 줄)",
+      "gh_pulse.py (모의 GitHub API: repo/owner 모드·커밋·Actions·릴리스/태그·404·rate limit)",
+      "free_ai_probe.py (모델 카탈로그 :free 집계·401 생존 판정·추가 URL·오류)",
+      "tools.json (스키마·경로·scripts/ 전체 색인 여부)"
+    ]
   }
 }

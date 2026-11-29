@@ -15,10 +15,13 @@ strawberry-runner/
 ├── scripts/daily_seed.py            # NEON CORE 데일리 시드 생성기
 ├── scripts/site_inspect.py          # 사이트 기술 조사·정찰기 (헤더·robots·HTML·JS)
 ├── scripts/watch_urls.py            # 여러 URL 병렬 상태·변화 점검기
+├── scripts/watch_diff.py            # 변화 감지 + 바뀐 줄 diff 요약기
+├── scripts/gh_pulse.py              # GitHub 공개 레포·CI·릴리스 스캐너
+├── scripts/free_ai_probe.py         # 무료 AI·개발 서비스 생존 프로버
 ├── tools.json                       # 도구 창고 인덱스 (도구·명령·출력 형식)
 ├── tests/test_execute.py            # 모의 서버로 돌리는 로컬 E2E 테스트 84개
 ├── tests/test_daily_seed.py         # 시드 재현성·분포 테스트 16개
-├── tests/test_tools.py              # site_inspect·watch_urls·tools.json 테스트 18개
+├── tests/test_tools.py              # 도구 7종·tools.json 테스트 37개
 └── README.md
 ```
 
@@ -199,7 +202,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/logs?source=github-runner&limit
 ```bash
 python3 -m py_compile scripts/*.py                # 문법 검사
 python3 tests/test_execute.py                     # 모의 서버로 84개 체크 (네트워크 불필요)
-python3 tests/test_tools.py                       # 도구 18개 체크 (로컬 HTTP mock 서버)
+python3 tests/test_tools.py                       # 도구 37개 체크 (로컬 HTTP mock 서버)
 
 # 서버 없이 태스크만 돌려보기 (페이로드·본문은 출력하지 않고 길이만 보여줌)
 TASK_ID=dry-1 MODE=shell_cmd PAYLOAD_B64="$(printf '%s' 'echo hi' | base64 | tr -d '\n')" \
@@ -287,7 +290,7 @@ gh workflow run run-task.yml -R buriburiyj/strawberry-runner \
 | 결과가 안 보임 | `GET /kv?prefix=runner:` 로 키 확인, `GET /logs?source=github-runner` 로 요약 확인 |
 | Actions 분이 걱정됨 | **공개 레포는 Actions 분 무제한 무료**(비공개는 월 2,000분) |
 
-## 10. 도구 창고 (`tools.json`)
+## 11. 도구 창고 (`tools.json`)
 
 `scripts/` 의 도구를 한 눈에 보는 색인. 각 도구의 파일·한 줄 설명·실행 명령·출력 형식·종료 코드가
 들어 있고, `tests/test_tools.py` 가 **색인과 실제 파일이 어긋나면 실패**한다(새 도구를 추가하면
@@ -308,7 +311,7 @@ curl -s "$BASE/exec/inspect-1" -H "Authorization: Bearer $TOKEN"   # stdout 에 
 
 > `cmd` 원문은 공개 레포의 Actions 기록에 남는다. 비밀값을 넣지 않는다.
 
-## 11. 사이트 기술 조사기 (`scripts/site_inspect.py`)
+## 12. 사이트 기술 조사기 (`scripts/site_inspect.py`)
 
 한 URL을 실제로 열어 헤더·robots.txt·HTML·상위 JS 에서 "무엇으로 만들었고 어디로 요청하는가"를
 뽑는다. 소스코드 조사(계획 → 실행 → 정리)의 첫 단계용.
@@ -336,7 +339,7 @@ python3 scripts/site_inspect.py https://example.com --max-js 0 --compact
 - 상한: HTML 512KB, JS 400KB, JS 파일 최대 10개, 전체 55초. stdout 이 16KB 를 넘지 않도록
   각 목록을 잘라 내고 `*_omitted` 에 몇 개를 버렸는지 적는다.
 
-## 12. 다중 URL 점검기 (`scripts/watch_urls.py`)
+## 13. 다중 URL 점검기 (`scripts/watch_urls.py`)
 
 링크·무료 서비스·내 사이트를 한 번에(최대 15개, 동시 8개) 열어 상태·제목·본문 해시를 낸다.
 
@@ -356,3 +359,76 @@ URL 하나당 `url`, `final_url`, `status`, `ok`, `response_time_ms`, `title`, `
 실측: 4개 URL(정상 3 + 없는 도메인 1) 141ms. 없는 도메인은 `error: "URLError: gaierror: …"`,
 `status: null` 로 남고 나머지는 그대로 본다. 개별 URL 실패는 종료 코드 0(보고서 안에 표시),
 URL 없음·15개 초과·baseline 읽기 실패만 2.
+
+## 14. 변화 감지·diff 요약기 (`scripts/watch_diff.py`)
+
+`watch_urls` 가 "해시가 바뀌었나"까지라면, 이 도구는 **무엇이 바뀌었나**까지 본다.
+최대 10개 URL 을 병렬로 열어 script/style/주석을 걷어낸 본문 텍스트를 정규화하고,
+지난 회차 baseline 과 비교해 바뀐 줄(`+`/`-`)만 최대 N줄로 보여 준다.
+
+```bash
+python3 scripts/watch_diff.py https://a.example https://b.example
+python3 scripts/watch_diff.py https://a.example --baseline-file prev.json --max-diff-lines 10
+python3 scripts/watch_diff.py https://a.example --baseline-json '{"https://a.example": {"hash": "abc123def456", "text": "old line"}}'
+```
+
+URL 하나당 `status`, `ok`, `response_time_ms`, `title`, `hash`(정규화 본문 SHA-256 앞 12자리),
+`text_chars`, `text_lines`, `changed`, `diff{available, added_lines, removed_lines, truncated, lines}`, `error`.
+
+baseline 은 `{"url": {"hash": "...", "text": "..."}}` 또는 `{"url": "hash12"}` —
+`--baseline-json` 문자열이나 `--baseline-file` 파일로 준다. `{"pages": {...}}` 로 감싸도 되고
+`text` 는 줄 배열도 받는다. hash 만 있으면 `changed` 만, text 까지 있으면 `difflib.unified_diff`
+로 바뀐 줄을 채운다. baseline 에 없는 URL 은 `changed: null`(신규).
+
+다음 회차 baseline 을 만들려면 `--include-text` 로 정규화 텍스트를 함께 받아 저장한다
+(기본 6000자 상한, 넘으면 `text_truncated: true`). 러너 stdout 은 16KB 에서 잘리므로
+여러 URL 을 한 번에 돌릴 때는 `--text-chars` 를 줄인다.
+
+실측: `example.com` 1개 46ms, 본문 171자·2줄, 해시 `cbf3f738cc46`. 개별 URL 실패는 종료 코드 0,
+URL 없음·10개 초과·잘못된 URL·baseline JSON 오류만 2.
+
+## 15. GitHub 공개 레포 펄스 (`scripts/gh_pulse.py`)
+
+`owner/repo` 면 그 레포, `owner` 만이면 최근 수정 공개 레포 상위 N개를 GitHub 공개 REST API 로
+훑어 **최근 커밋·Actions 상태·최신 릴리스/태그·오픈 이슈·별 수**를 낸다. 토큰을 쓰지 않는다.
+
+```bash
+python3 scripts/gh_pulse.py buriburiyj/strawberry-runner buriburiyj/buriburiyj.github.io
+python3 scripts/gh_pulse.py buriburiyj --limit 5
+python3 scripts/gh_pulse.py buriburiyj/strawberry-runner --commits 5 --runs 3
+```
+
+레포당 `full_name`, `url`, `description`, `stars`, `forks`, `open_issues`, `language`, `pushed_at`,
+`commits[{sha(7자리), message, date}]`, `actions{available, runs[{name, status, conclusion, branch,
+event, created_at, url}]}`, `release{latest|tag}`, `errors[]`. 릴리스가 없으면(404) 태그를 대신 본다.
+Actions 가 꺼진 레포는 `actions.available: false` 로 남고 실패로 치지 않는다.
+
+- `User-Agent: strawberry-runner` 를 반드시 붙인다(GitHub 가 UA 없는 요청을 거절).
+- 토큰이 없어 **시간당 60회** 한도다. 응답의 `rate_limit{limit, remaining, reset_at}` 에 남은
+  횟수(관찰된 최솟값)를 적는다. owner 모드 5개 레포면 약 20회를 쓴다.
+- 404·rate limit·타임아웃은 `errors[]` 에 적고 크래시하지 않는다. 레포 하나가 실패해도 나머지는 계속.
+- `--max-seconds`(기본 25) 예산을 넘으면 남은 호출을 `deadline_exceeded` 로 건너뛴다.
+
+실측: `buriburiyj/strawberry-runner` 1개 0.96초·API 5회·남은 한도 53. 최근 커밋 `5703a28`,
+최근 `run-task` 실행 `success`, 릴리스/태그 없음.
+
+## 16. 무료 AI·개발 서비스 프로버 (`scripts/free_ai_probe.py`)
+
+카드 없이 쓰는 주요 AI·개발 서비스의 공개 상태/API 를 병렬로 찔러 **지금 살아 있는지**를 본다.
+기본 8곳: OpenRouter 모델 카탈로그, GitHub zen, Groq, Google AI Studio, Hugging Face, EBS AI이솦,
+DeepSeek API, Mistral. `--extra` 로 더한다.
+
+```bash
+python3 scripts/free_ai_probe.py
+python3 scripts/free_ai_probe.py --extra https://status.openai.com https://api.together.xyz
+python3 scripts/free_ai_probe.py --no-defaults --extra https://openrouter.ai/api/v1/models
+```
+
+대상 하나당 `name`, `url`, `kind(model_catalog|text|site)`, `status`, `ok`, `response_time_ms`,
+`title`, `models{total, free, free_ids[]}`, `note`, `error`. OpenRouter 계열 `/api/v1/models` 는
+실제 응답에서 id 가 `:free` 로 끝나는 모델 수를 세어 `free_models_total` 에 합산한다.
+
+`ok` 는 500 미만 응답이면 true — **401/403 도 "서비스는 살아 있지만 인증이 필요"** 로 본다
+(`summary.auth_required_count`). 개별 실패는 종료 코드 0, 대상 없음·잘못된 URL·20개 초과만 2.
+
+실측(2026-11-30): 8곳 1.58초, 7곳 200 · DeepSeek API 401(살아 있음), OpenRouter **무료 10종 / 전체 475종**.
