@@ -61,6 +61,28 @@
       "why": "도구가 아니라 러너 자신이다. workflow_dispatch 페이로드를 받아 실행하고 결과를 strawberry-server 에 저장한다."
     }
   ],
+  "verified": {
+    "at": "2026-11-30T00:47+09:00",
+    "how": "strawberry-server POST /exec (mode shell_cmd) -> strawberry-runner GitHub Actions",
+    "runs": [
+      {
+        "tool": "site_inspect",
+        "task_id": "inspect-20261130-0047",
+        "cmd": "python3 scripts/site_inspect.py https://buriburiyj.github.io/hack-lab/ --max-js 3",
+        "exit_code": 0,
+        "duration_ms": 442,
+        "run_url": "https://github.com/buriburiyj/strawberry-runner/actions/runs/46279435406"
+      },
+      {
+        "tool": "watch_urls",
+        "task_id": "watch-20261130-0047",
+        "cmd": "python3 scripts/watch_urls.py https://buriburiyj.github.io/hack-lab/ https://buriburiyj.github.io/free-deals/ https://buriburiyj.github.io/neon-core/ https://github.com https://example.invalid-nope.test/",
+        "exit_code": 0,
+        "duration_ms": 543,
+        "run_url": "https://github.com/buriburiyj/strawberry-runner/actions/runs/46279443739"
+      }
+    ]
+  },
   "tests": {
     "command": "python3 tests/test_tools.py",
     "covers": ["site_inspect.py (모의 HTTP 서버로 실제 CLI 실행)", "watch_urls.py (병렬·해시·오류·baseline·15개 상한)", "tools.json (스키마·경로·scripts/ 전체 색인 여부)"]
