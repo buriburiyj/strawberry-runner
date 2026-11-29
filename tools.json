@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-11-30",
+  "repo": "https://github.com/buriburiyj/strawberry-runner",
+  "about": "딸기 전용 클라우드 도구 창고 색인. scripts/ 의 도구를 strawberry-server 의 POST /exec 로 불러 GitHub Actions 에서 실행한다. 모든 도구는 파이썬 표준 라이브러리만 쓰고, 결과 JSON 하나를 stdout 으로 낸다.",
+  "call": {
+    "via_exec": [
+      "POST https://strawberry-server.buriburiyejun.workers.dev/exec",
+      "body: {\"mode\":\"shell_cmd\",\"cmd\":\"python3 scripts/site_inspect.py https://example.com\",\"task_id\":\"inspect-20261130-1\"}",
+      "poll: GET /exec/<task_id>  (queued | completed | failed, stdout 에 도구의 JSON)"
+    ],
+    "locally": "python3 scripts/<file> <args>",
+    "payload_rule": "러너 레포는 공개다. cmd/script 원문은 GitHub Actions 기록에 그대로 남으므로 비밀번호·토큰·개인정보를 넣지 않는다.",
+    "limits": "shell_cmd 120초, stdout 16KB 까지 저장(넘으면 잘림), 동시 실행은 task_id 별 직렬화"
+  },
+  "tools": [
+    {
+      "name": "site_inspect",
+      "path": "scripts/site_inspect.py",
+      "summary": "사이트 기술 조사·정찰: 헤더·robots.txt·HTML·상위 JS 에서 서버/프레임워크/API 단서를 뽑는다.",
+      "command": "python3 scripts/site_inspect.py https://example.com --max-js 5",
+      "args": ["url (필수, http/https)", "--max-js N (0~10, 기본 5)", "--timeout SEC (기본 15)", "--compact"],
+      "output": "JSON 1개: url/status/response_time_ms, headers(server·x-powered-by·CSP·set-cookie 이름만), robots(disallow·sitemap), page(title·comments·scripts·links), js(api_paths·fetch_targets·axios_targets·http_urls), notes",
+      "exit_codes": {"0": "보고서 생성(사이트 실패도 ok:false 로 기록)", "2": "사용법 오류"},
+      "tags": ["recon", "website", "headers", "robots", "javascript", "api-discovery"]
+    },
+    {
+      "name": "watch_urls",
+      "path": "scripts/watch_urls.py",
+      "summary": "여러 링크를 병렬(최대 15개)로 열어 상태코드·응답시간·title·본문 SHA-256(12자리)을 한 번에 점검한다.",
+      "command": "python3 scripts/watch_urls.py https://a.example https://b.example",
+      "args": ["url ... (1~15개)", "--timeout SEC (기본 10)", "--max-bytes N (기본 524288)", "--baseline PATH (지난 해시 JSON {url: hash12})", "--compact"],
+      "output": "JSON 1개: results[](url·final_url·status·ok·response_time_ms·title·hash·bytes·error·changed), summary(ok_count·error_count·http_error_count·changed_count), elapsed_ms",
+      "exit_codes": {"0": "보고서 생성(개별 URL 실패는 error 필드)", "2": "사용법 오류(URL 없음·15개 초과·baseline 읽기 실패)"},
+      "tags": ["uptime", "links", "batch", "change-detection"]
+    },
+    {
+      "name": "collect_deals",
+      "path": "scripts/collect_deals.py",
+      "summary": "무료 AI·0원 혜택 실측 수집기: 소스 13곳을 열어 파싱한 값만 모아 낸다(6시간마다 예약 실행).",
+      "command": "python3 scripts/collect_deals.py --pretty",
+      "args": ["--pretty", "--out PATH", "--only catalogs,offers,free_games,curated"],
+      "output": "JSON 1개: catalogs(무료 모델 집계)·offers(무료 조건 문구)·free_games(0원 배포)·curated(기존 혜택 생존 확인)·sources(성공/실패)",
+      "exit_codes": {"0": "정상", "1": "모든 소스 실패", "2": "사용법 오류"},
+      "tags": ["free", "catalog", "scheduled", "deals"]
+    },
+    {
+      "name": "daily_seed",
+      "path": "scripts/daily_seed.py",
+      "summary": "NEON CORE 데일리 시드 생성기: 날짜 하나로 결정적인 테마·보스·모디파이어 시드를 만든다.",
+      "command": "python3 scripts/daily_seed.py --pretty",
+      "args": ["--date YYYY-MM-DD (기본 오늘 KST)", "--emit-tables", "--pretty"],
+      "output": "JSON 1개: 시드·테마 팔레트·아레나·보스·모디파이어·spawn 배율·웨이브·음계·인용",
+      "exit_codes": {"0": "정상", "2": "날짜 형식 오류"},
+      "tags": ["game", "deterministic", "scheduled", "neon-core"]
+    }
+  ],
+  "not_listed": [
+    {
+      "path": "scripts/execute.py",
+      "why": "도구가 아니라 러너 자신이다. workflow_dispatch 페이로드를 받아 실행하고 결과를 strawberry-server 에 저장한다."
+    }
+  ],
+  "tests": {
+    "command": "python3 tests/test_tools.py",
+    "covers": ["site_inspect.py (모의 HTTP 서버로 실제 CLI 실행)", "watch_urls.py (병렬·해시·오류·baseline·15개 상한)", "tools.json (스키마·경로·scripts/ 전체 색인 여부)"]
+  }
+}

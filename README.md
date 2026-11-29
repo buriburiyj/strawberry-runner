@@ -13,8 +13,12 @@ strawberry-runner/
 ├── scripts/execute.py               # 실제 실행 + 결과 전송 (표준 라이브러리만)
 ├── scripts/collect_deals.py         # 무료 AI·0원 혜택 실측 수집기
 ├── scripts/daily_seed.py            # NEON CORE 데일리 시드 생성기
+├── scripts/site_inspect.py          # 사이트 기술 조사·정찰기 (헤더·robots·HTML·JS)
+├── scripts/watch_urls.py            # 여러 URL 병렬 상태·변화 점검기
+├── tools.json                       # 도구 창고 인덱스 (도구·명령·출력 형식)
 ├── tests/test_execute.py            # 모의 서버로 돌리는 로컬 E2E 테스트 84개
 ├── tests/test_daily_seed.py         # 시드 재현성·분포 테스트 16개
+├── tests/test_tools.py              # site_inspect·watch_urls·tools.json 테스트 18개
 └── README.md
 ```
 
@@ -193,8 +197,9 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/logs?source=github-runner&limit
 ## 7. 로컬에서 먼저 검증하기
 
 ```bash
-python3 -m py_compile scripts/execute.py          # 문법 검사
+python3 -m py_compile scripts/*.py                # 문법 검사
 python3 tests/test_execute.py                     # 모의 서버로 84개 체크 (네트워크 불필요)
+python3 tests/test_tools.py                       # 도구 18개 체크 (로컬 HTTP mock 서버)
 
 # 서버 없이 태스크만 돌려보기 (페이로드·본문은 출력하지 않고 길이만 보여줌)
 TASK_ID=dry-1 MODE=shell_cmd PAYLOAD_B64="$(printf '%s' 'echo hi' | base64 | tr -d '\n')" \
@@ -281,3 +286,73 @@ gh workflow run run-task.yml -R buriburiyj/strawberry-runner \
 | `error: payload is larger than 64KB` | 큰 작업은 스크립트를 URL로 받아 실행하도록 바꾸기 |
 | 결과가 안 보임 | `GET /kv?prefix=runner:` 로 키 확인, `GET /logs?source=github-runner` 로 요약 확인 |
 | Actions 분이 걱정됨 | **공개 레포는 Actions 분 무제한 무료**(비공개는 월 2,000분) |
+
+## 10. 도구 창고 (`tools.json`)
+
+`scripts/` 의 도구를 한 눈에 보는 색인. 각 도구의 파일·한 줄 설명·실행 명령·출력 형식·종료 코드가
+들어 있고, `tests/test_tools.py` 가 **색인과 실제 파일이 어긋나면 실패**한다(새 도구를 추가하면
+`tools.json` 도 같이 고쳐야 통과).
+
+```bash
+cat tools.json | python3 -m json.tool | head -40
+```
+
+딸기가 `/exec` 로 부를 때는 저장소에 이미 있는 파일을 그대로 실행한다(페이로드가 작아진다):
+
+```bash
+BASE=https://strawberry-server.buriburiyejun.workers.dev
+curl -s -X POST "$BASE/exec" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"mode":"shell_cmd","cmd":"python3 scripts/site_inspect.py https://example.com --max-js 3","task_id":"inspect-1"}'
+curl -s "$BASE/exec/inspect-1" -H "Authorization: Bearer $TOKEN"   # stdout 에 도구의 JSON
+```
+
+> `cmd` 원문은 공개 레포의 Actions 기록에 남는다. 비밀값을 넣지 않는다.
+
+## 11. 사이트 기술 조사기 (`scripts/site_inspect.py`)
+
+한 URL을 실제로 열어 헤더·robots.txt·HTML·상위 JS 에서 "무엇으로 만들었고 어디로 요청하는가"를
+뽑는다. 소스코드 조사(계획 → 실행 → 정리)의 첫 단계용.
+
+```bash
+python3 scripts/site_inspect.py https://example.com
+python3 scripts/site_inspect.py https://example.com --max-js 5 --timeout 15
+python3 scripts/site_inspect.py https://example.com --max-js 0 --compact
+```
+
+| 키 | 내용 |
+| --- | --- |
+| `url`, `status`, `response_time_ms`, `redirected` | 최종 URL(리다이렉트 반영)·상태코드·응답 시간 |
+| `headers` | `server`, `x-powered-by`, `content-security-policy`, `content-type`, `x-frame-options`, `cache-control`, `via`, `set-cookie_names`(**이름만**, 값은 절대 출력하지 않음) |
+| `robots` | `/robots.txt` 존재·상태, `disallow`(‘*’ 그룹), `allow`, `sitemaps`, `blocks_everything` |
+| `page` | `<title>`, `comments`(HTML 주석), `scripts`(`<script src>`), `links`(`<link href>`+rel/as), `inline_scripts` 수·바이트 |
+| `js` | 인라인 + 상위 N개 JS 에서 뽑은 `api_paths`(`/api/...`), `fetch_targets`, `axios_targets`(예: `POST /api/x`), `http_urls` |
+| `notes`, `limits` | 문제(404·타임아웃·시간 예산 초과)와 이번 실행의 상한 |
+
+실측 예(`buriburiyj.github.io/hack-lab/`): 290ms, `title: NOVA-CLOUD 해킹 랩 …`,
+인라인 스크립트에서 `/api/view`, `/api/view?doc=manual.txt` 추출, 출력 2.1KB.
+
+- `ok` 는 2xx/3xx 로 답했는지. 404·타임아웃도 **보고서는 나오고**(`ok: false`, `http_error`/`error`)
+  종료 코드는 0 이다. 사용법 오류만 2.
+- 상한: HTML 512KB, JS 400KB, JS 파일 최대 10개, 전체 55초. stdout 이 16KB 를 넘지 않도록
+  각 목록을 잘라 내고 `*_omitted` 에 몇 개를 버렸는지 적는다.
+
+## 12. 다중 URL 점검기 (`scripts/watch_urls.py`)
+
+링크·무료 서비스·내 사이트를 한 번에(최대 15개, 동시 8개) 열어 상태·제목·본문 해시를 낸다.
+
+```bash
+python3 scripts/watch_urls.py https://a.example https://b.example https://c.example
+python3 scripts/watch_urls.py $(cat urls.txt) --timeout 8
+python3 scripts/watch_urls.py https://a.example --baseline prev.json   # 지난 회차와 비교
+```
+
+URL 하나당 `url`, `final_url`, `status`, `ok`, `response_time_ms`, `title`, `hash`(본문 SHA-256
+앞 12자리), `bytes`, `content_type`, `truncated`, `error`, (`--baseline` 을 주면) `changed`.
+
+`--baseline` 은 지난 회차 해시 JSON — `{"https://a": "abc123def456"}` 또는 `{"hashes": {...}}`.
+있으면 `changed` 가 `true`/`false`/`null`(baseline 에 없음)로 채워지고 `summary.changed_count`
+가 나온다. 파일을 저장해 주지는 않으므로, 원하면 결과의 `hash` 를 모아 다음 회차에 넘긴다.
+
+실측: 4개 URL(정상 3 + 없는 도메인 1) 141ms. 없는 도메인은 `error: "URLError: gaierror: …"`,
+`status: null` 로 남고 나머지는 그대로 본다. 개별 URL 실패는 종료 코드 0(보고서 안에 표시),
+URL 없음·15개 초과·baseline 읽기 실패만 2.
